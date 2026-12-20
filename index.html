@@ -9,7 +9,7 @@
   h1 { font-size: 1.3rem; margin: 0 0 8px; }
   #stato { font-size: .9rem; color: #555; margin-bottom: 14px; }
   #strumenti { margin-bottom: 18px; font-size: .9rem; }
-  #strumenti button, #strumenti label { margin-right: 8px; cursor: pointer; }
+  #strumenti button { cursor: pointer; }
   .riga { padding: 6px 0; word-break: break-all; line-height: 1.4; }
   .num { font-weight: bold; color: #444; margin-right: 6px; }
   a { color: #0645ad; text-decoration: none; }
@@ -25,18 +25,12 @@
 <body>
 <h1>Elenco URL</h1>
 <div id="stato">Caricamento in corso…</div>
-<div id="strumenti">
-  <button id="btnRicarica">Ricarica dal file Drive</button>
-  <label>oppure scegli un file .txt dal computer: <input type="file" id="fileLocale" accept=".txt,.csv,.html,.md,text/*"></label>
-  <button id="btnReset">Azzera colori</button>
-</div>
+<div id="strumenti"><button id="btnReset">Azzera colori</button></div>
 <div id="elenco"></div>
 
 <script>
-// ====== CONFIGURAZIONE ======
-const DRIVE_FILE_ID = "1iS_le187VB8-VN3_ALjp-xrBPj-moafV";
-const FILE_LOCALE_REPO = "urls.txt"; // facoltativo: un file urls.txt nello stesso repository
-// ============================
+// Nome del file con gli URL, nello stesso repository di questa pagina
+const FILE_URL = "urls.txt";
 
 const K_VISITATI = "urlVisitati_v1";
 const K_SCROLL = "urlScroll_v1";
@@ -62,7 +56,7 @@ function estraiUrl(testo) {
   return out;
 }
 
-function mostra(urls, origine) {
+function mostra(urls, nota) {
   elenco.innerHTML = "";
   const frag = document.createDocumentFragment();
   urls.forEach((u, i) => {
@@ -85,7 +79,7 @@ function mostra(urls, origine) {
     frag.appendChild(riga);
   });
   elenco.appendChild(frag);
-  stato.textContent = urls.length + " URL trovati (" + origine + ")";
+  stato.textContent = urls.length + " URL trovati" + (nota ? " (" + nota + ")" : "");
   ripristinaScroll();
 }
 
@@ -94,72 +88,31 @@ function ripristinaScroll() {
   if (y > 0) requestAnimationFrame(() => window.scrollTo(0, y));
 }
 
-// salva la posizione mentre scorri
 let timer = null;
 window.addEventListener("scroll", () => {
   clearTimeout(timer);
   timer = setTimeout(() => scrivi(K_SCROLL, window.scrollY), 150);
 }, { passive: true });
 window.addEventListener("pagehide", () => scrivi(K_SCROLL, window.scrollY));
-// quando torni sulla scheda dell'elenco
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") ripristinaScroll();
 });
 
-async function provaFetch(url) {
-  const r = await fetch(url, { cache: "no-store" });
-  if (!r.ok) throw new Error("HTTP " + r.status);
-  return await r.text();
-}
-
-async function caricaDaDrive() {
-  const id = DRIVE_FILE_ID;
-  const dirette = [
-    "https://drive.usercontent.google.com/download?id=" + id + "&export=download",
-    "https://drive.google.com/uc?export=download&id=" + id
-  ];
-  const tentativi = [
-    ...dirette,
-    // ultima risorsa: proxy CORS di terze parti
-    "https://corsproxy.io/?url=" + encodeURIComponent(dirette[0])
-  ];
-  for (const t of tentativi) {
-    try {
-      const testo = await provaFetch(t);
-      if (/<html/i.test(testo.slice(0, 500)) && !/https?:\/\//i.test(testo.replace(/https?:\/\/(www\.)?(google|gstatic|drive)[^\s"']*/gi, ""))) continue;
-      const urls = estraiUrl(testo);
-      if (urls.length) return urls;
-    } catch (e) { /* prossimo tentativo */ }
+async function avvia() {
+  try {
+    const r = await fetch(FILE_URL, { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const urls = estraiUrl(await r.text());
+    if (!urls.length) throw new Error("nessun URL nel file");
+    scrivi(K_CACHE, urls);
+    mostra(urls);
+  } catch (e) {
+    const cache = leggi(K_CACHE, null);
+    if (cache && cache.length) return mostra(cache, "file non raggiungibile, mostro l'ultima copia salvata");
+    stato.textContent = "Impossibile leggere " + FILE_URL + ". Controlla che sia nel repository e che il nome sia corretto.";
   }
-  return null;
 }
 
-async function caricaDaRepo() {
-  try { const urls = estraiUrl(await provaFetch(FILE_LOCALE_REPO)); return urls.length ? urls : null; }
-  catch (e) { return null; }
-}
-
-async function avvia(forza) {
-  stato.textContent = "Caricamento in corso…";
-  let urls = await caricaDaDrive();
-  if (urls) { scrivi(K_CACHE, urls); return mostra(urls, "da Google Drive"); }
-  urls = await caricaDaRepo();
-  if (urls) { scrivi(K_CACHE, urls); return mostra(urls, "da urls.txt del repository"); }
-  const cache = leggi(K_CACHE, null);
-  if (cache && cache.length) return mostra(cache, "ultima copia salvata nel browser; Drive non raggiungibile");
-  stato.textContent = "Impossibile leggere il file da Google Drive (il browser blocca la richiesta). " +
-    "Usa il pulsante qui sotto per scegliere il file .txt dal computer, oppure carica un file urls.txt nel repository.";
-}
-
-document.getElementById("fileLocale").addEventListener("change", async (e) => {
-  const f = e.target.files[0];
-  if (!f) return;
-  const urls = estraiUrl(await f.text());
-  scrivi(K_CACHE, urls);
-  scrivi(K_SCROLL, 0);
-  mostra(urls, "dal file " + f.name);
-});
-document.getElementById("btnRicarica").addEventListener("click", () => avvia(true));
 document.getElementById("btnReset").addEventListener("click", () => {
   visitati = new Set(); scrivi(K_VISITATI, []);
   document.querySelectorAll("a.visitato").forEach(a => a.classList.remove("visitato"));
